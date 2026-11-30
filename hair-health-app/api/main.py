@@ -50,21 +50,22 @@ load_error: str | None = None
 
 
 def load_model() -> Any:
-    """Load the local joblib artifact, or the configured MLflow registry model."""
+    """Load the registered model first, with a local joblib fallback."""
     global model, load_error
-    artifact = Path(os.getenv("MODEL_PATH", "/app/model/model.joblib"))
     try:
+        import mlflow
+
+        mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000"))
+        model = mlflow.pyfunc.load_model(os.getenv("MLFLOW_MODEL_URI", "models:/hair-loss-classifier/1"))
+        load_error = None
+    except Exception as exc:
+        artifact = Path(os.getenv("MODEL_PATH", "/app/model/model.joblib"))
         if artifact.is_file():
             model = joblib.load(artifact)
+            load_error = f"Registry unavailable, using local joblib: {exc}"
         else:
-            import mlflow
-
-            mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://mlflow:5000"))
-            model = mlflow.pyfunc.load_model(os.getenv("MLFLOW_MODEL_URI", "models:/hair-loss-classifier/1"))
-        load_error = None
-    except Exception as exc:  # Keep service up so its health endpoint explains setup issues.
-        model = None
-        load_error = f"{type(exc).__name__}: {exc}"
+            model = None
+            load_error = f"{type(exc).__name__}: {exc}"
     return model
 
 

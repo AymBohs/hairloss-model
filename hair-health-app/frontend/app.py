@@ -26,7 +26,10 @@ def index():
             value = request.form.get(field["name"], "")
             if field["type"] == "number":
                 try:
-                    payload[field["name"]] = float(value) if value else None
+                    num = float(value) if value else None
+                    if num is not None and field.get("step") == "1":
+                        num = int(num)
+                    payload[field["name"]] = num
                 except ValueError:
                     error = f"{field['label']} must be a number."
                     break
