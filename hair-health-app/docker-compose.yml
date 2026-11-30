@@ -1,0 +1,25 @@
+services:
+  api:
+    build: ./api
+    ports:
+      - "8000:8000"
+    environment:
+      MODEL_PATH: /app/model/model.joblib
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://host.docker.internal:5000}
+      MLFLOW_MODEL_URI: ${MLFLOW_MODEL_URI:-models:/hair-loss-classifier/1}
+    volumes:
+      - ./model:/app/model:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:8080"
+    environment:
+      MODEL_API_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hair Health Check</title>
+  <style>
+    :root { color-scheme: light; --ink:#20312b; --muted:#64746d; --green:#245d49; --line:#dce6df; --cream:#f5f7f1; }
+    * { box-sizing:border-box } body { margin:0; background:var(--cream); color:var(--ink); font:16px/1.5 system-ui,-apple-system,sans-serif }
+    header { background:#e7efe7; border-bottom:1px solid var(--line); padding:18px max(calc((100% - 1040px)/2),24px); }
+    header strong { font-size:14px; letter-spacing:.1em; text-transform:uppercase; color:var(--green) }
+    main { max-width:1040px; margin:48px auto; padding:0 24px } .intro { max-width:660px; margin-bottom:28px }
+    h1 { font:500 clamp(34px,5vw,52px)/1.08 Georgia,serif; margin:8px 0 14px; letter-spacing:-.03em }
+    p { color:var(--muted); margin:0 0 20px } .layout { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:24px; align-items:start }
+    form,.panel { background:#fff; border:1px solid var(--line); border-radius:16px; padding:24px; box-shadow:0 8px 30px #213c2b0a }
+    .fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px } label { display:block; font-size:13px; font-weight:650; margin-bottom:6px }
+    input,select { width:100%; padding:11px 12px; border:1px solid #cbd8cf; border-radius:8px; background:#fff; color:var(--ink); font:inherit }
+    button { margin-top:22px; border:0; background:var(--green); color:white; font:600 15px system-ui; border-radius:8px; padding:13px 18px; cursor:pointer }
+    .panel h2 { margin:0 0 10px; font:500 24px Georgia,serif } .badge { display:inline-block; background:#e5f1e8; color:#245d49; padding:7px 12px; border-radius:99px; font-weight:700 }
+    .error { border:1px solid #e6b8b1; background:#fff2ef; color:#8b3025; border-radius:10px; padding:12px; margin-bottom:18px }
+    .note { font-size:13px; margin-top:20px } @media(max-width:760px){main{margin:32px auto}.layout{grid-template-columns:1fr}.fields{grid-template-columns:1fr 1fr}}
+    @media(max-width:480px){.fields{grid-template-columns:1fr} form,.panel{padding:18px}}
+  </style>
+</head>
+<body>
+  <header><strong>INSY 684 · Hair Health</strong></header>
+  <main>
+    <section class="intro">
+      <h1>A clearer picture of your hair health.</h1>
+      <p>Enter the profile details below to see the classifier’s predicted category. This is a project demonstration using a synthetic dataset, not a medical diagnosis.</p>
+    </section>
+    {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+    <div class="layout">
+      <form method="post">
+        <div class="fields">
+          {% for field in fields %}
+          <div>
+            <label for="{{ field.name }}">{{ field.label }}</label>
+            {% if field.type == 'select' %}
+            <select id="{{ field.name }}" name="{{ field.name }}" required>
+              <option value="">Choose…</option>
+              {% for option in field.options %}<option value="{{ option }}" {% if values.get(field.name) == option %}selected{% endif %}>{{ option.replace('_',' ') }}</option>{% endfor %}
+            </select>
+            {% else %}
+            <input id="{{ field.name }}" name="{{ field.name }}" type="number" step="{{ field.step }}" value="{{ values.get(field.name,'') }}" required>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% if fields %}<button type="submit">Get prediction</button>{% endif %}
+        <p class="note">The form uses the model’s raw inputs; feature encoding is handled by the saved pipeline.</p>
+      </form>
+      <aside class="panel" aria-live="polite">
+        <h2>Your result</h2>
+        {% if result %}
+          <span class="badge">{{ result.label.replace('_',' ') }}</span>
+          <p style="margin-top:14px">Predicted class {{ result.class_id }}. The model’s output is an estimate based on its training data.</p>
+        {% else %}
+          <p>Submit the form to see a prediction from the model API.</p>
+        {% endif %}
+      </aside>
+    </div>
+  </main>
+</body>
+</html>
