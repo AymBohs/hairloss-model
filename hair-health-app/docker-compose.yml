@@ -7,6 +7,10 @@ services:
       MODEL_PATH: /app/model/model.joblib
       MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://host.docker.internal:5000}
       MLFLOW_MODEL_URI: ${MLFLOW_MODEL_URI:-models:/hair-loss-classifier/1}
+    extra_hosts:
+      # host.docker.internal resolves on Docker Desktop (Mac/Windows) automatically;
+      # this mapping makes it resolve on Linux too, where it's not built in.
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./model:/app/model:ro
     healthcheck:
