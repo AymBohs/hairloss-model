@@ -38,3 +38,14 @@ Stop the services with `docker compose down`.
 ## Handoff requirements
 
 The handoff referenced `train_insy684.py` and an MLflow-registered model. The model artifact and dataset were not included with the provided files, so they must be produced by the existing training workflow before predictions can run. If MLflow reports untrusted `imblearn` types while loading the registry model, use the local joblib pipeline (or register the trusted model using the training script's existing `skops_trusted_types` setting).
+
+## Traffic simulator
+
+The simulator replays rows from the held-out test split (rows the model never trained on) against `POST /predict`. It is not started by `docker compose up`; run it on demand while the stack is up:
+
+```sh
+docker compose run --rm --build simulator --n 200 --rate 5          # normal traffic
+docker compose run --rm simulator --n 200 --rate 5 --drift          # drifted traffic
+```
+
+Arguments after `simulator` replace the defaults, so always pass `--n` and `--rate` explicitly. `--drift` adds 15 to age, sets `family_history` to `Yes` for 80% of rows, and sets `stress_level` to `High`. Run it locally from hair-health-app/ with `python simulator/simulate.py --n 100 --rate 10` (add `--drift` for drifted traffic).

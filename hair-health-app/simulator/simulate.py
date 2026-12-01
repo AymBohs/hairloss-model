@@ -49,7 +49,8 @@ def load_test_rows(path):
 def apply_drift(features, rng):
     """Shift a row so it looks like a different (older, more stressed) population."""
     drifted = dict(features)
-    drifted["age"] = features["age"] + 15
+    if features["age"] is not None:  # skip rows with a missing age instead of crashing
+        drifted["age"] = features["age"] + 15
     if rng.random() < 0.8:
         drifted["family_history"] = "Yes"
     drifted["stress_level"] = "High"
@@ -59,12 +60,14 @@ def apply_drift(features, rng):
 def main():
     parser = argparse.ArgumentParser(description="Send held-out rows to the model API.")
     parser.add_argument("--url", default=os.getenv("API_URL", "http://localhost:8000/predict"))
-    parser.add_argument("--data", default=str(DEFAULT_DATA), help="path to the CSV")
+    parser.add_argument("--data", default=DEFAULT_DATA, help="path to the CSV")
     parser.add_argument("--n", type=int, default=100, help="number of requests")
     parser.add_argument("--rate", type=float, default=5.0, help="requests per second")
     parser.add_argument("--drift", action="store_true", help="shift features before sending")
     parser.add_argument("--seed", type=int, default=0, help="random seed, for repeatable runs")
     args = parser.parse_args()
+    if args.rate <= 0:
+        parser.error("--rate must be greater than 0")
 
     rng = random.Random(args.seed)
     rows = load_test_rows(args.data)
@@ -75,6 +78,7 @@ def main():
     matched = 0
     errors = 0
     for i in range(args.n):
+        start = time.monotonic()
         features, true_label = rng.choice(rows)
         if args.drift:
             features = apply_drift(features, rng)
@@ -84,17 +88,22 @@ def main():
             label = resp.json()["label"]
             predicted[label] += 1
             matched += label == true_label
-        except requests.RequestException as exc:
+        except (requests.RequestException, KeyError, ValueError) as exc:
+            # A bad response is counted as an error instead of stopping the whole run
             errors += 1
             print(f"Request {i + 1} failed: {exc}")
-        time.sleep(1 / args.rate)
+        # Sleep only for what is left of this request's time slot, so the real rate matches --rate
+        elapsed = time.monotonic() - start
+        time.sleep(max(0, 1 / args.rate - elapsed))
 
     print("\nPredicted classes:")
     for label in CLASSES:
         print(f"  {label:<13} {predicted[label]}")
     ok = args.n - errors
-    if ok:
+    if ok and not args.drift:
         print(f"Matched true label: {matched}/{ok} ({matched / ok:.0%})")
+    elif ok:
+        print("Matched true label: skipped (drifted rows no longer match their original labels)")
     print(f"Errors: {errors}")
 
 
