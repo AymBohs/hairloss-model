@@ -40,7 +40,7 @@ CATEGORIES: dict[str, list[str]] = {
     "environmental_exposure": ["Low", "Moderate", "High"],
     "recent_significant_weight_loss": ["No", "Yes"],
     "family_history": ["No", "Yes"],
-    "treatment_history": ["Ayurvedic", "Finasteride", "Minoxidil", "No_Treatment", "Other", "PRP_Therapy"],
+    "treatment_history": ["Ayurvedic_Home_Remedies", "Finasteride", "Hair_Transplant", "Minoxidil", "No_Treatment", "Other", "PRP_Therapy"],
 }
 
 app = FastAPI(title="Hair Health Classification API", version="1.0.0")
