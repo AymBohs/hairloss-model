@@ -57,7 +57,7 @@ def test_valid_predict_returns_a_label(client):
     assert response.json() == {"class_id": 0, "label": "No_Hair_Loss"}
 
 
-@pytest.mark.parametrize("class_id,label", enumerate(api_main.LABELS))
+@pytest.mark.parametrize("class_id,label", list(enumerate(api_main.LABELS)))
 def test_class_id_to_label_mapping(class_id, label):
     api_main.model = FakeModel(class_id)
     api_main.load_error = None
