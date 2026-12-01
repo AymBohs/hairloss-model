@@ -3,8 +3,6 @@ services:
     build: ./api
     ports:
       - "8000:8000"
-    env_file:
-      - .env
     environment:
       MODEL_PATH: /app/model/model.joblib
       MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://host.docker.internal:5000}
