@@ -23,3 +23,14 @@ services:
     depends_on:
       api:
         condition: service_healthy
+  simulator:
+    build: ./simulator
+    profiles: ["simulate"]   # not started by "docker compose up"; run it on demand
+    environment:
+      API_URL: http://api:8000/predict
+      DATA_PATH: /data/hair_health_dataset.csv
+    volumes:
+      - ../hair_health_dataset.csv:/data/hair_health_dataset.csv:ro
+    depends_on:
+      api:
+        condition: service_healthy
