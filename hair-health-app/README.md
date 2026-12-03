@@ -18,18 +18,20 @@ flowchart LR
 
 ## Start locally
 
-The trained artifact is deliberately not committed. The API first loads `models:/hair-loss-classifier/1` from the configured MLflow registry. If the registry is unavailable, place the generated `model.joblib` in `model/model.joblib` for local fallback. Then create your local `.env` (it is gitignored; you may change the placeholder password) and start the stack:
+MLflow itself now runs as part of the stack (the `mlflow` service), so the whole thing starts with one `docker compose up`. The trained artifact is deliberately not committed, so the registry starts empty: either run `train_insy684.py` against it (point `MLFLOW_TRACKING_URI` at `http://localhost:5000`, the port it publishes), or place a pre-generated `model.joblib` in `model/model.joblib` for the local fallback. Create your local `.env` (it is gitignored; you may change the placeholder password) and start the stack:
 
 ```sh
 cp .env.example .env          # PowerShell: Copy-Item .env.example .env
 docker compose up --build
 ```
 
+**If you already have a `.env` from before MLflow was added to compose**, re-copy it: `MLFLOW_TRACKING_URI` used to default to `http://host.docker.internal:5000` (MLflow running on your machine), and an old value there can get rejected by the mlflow container's Host-header check instead of reaching it. Easiest fix is `cp .env.example .env` again (back up any password you changed first).
+
 Without `.env`, compose stops with `Set POSTGRES_PASSWORD in .env`.
 
-Open <http://localhost:8080>. The API is available at <http://localhost:8000>; interactive API docs are at <http://localhost:8000/docs>.
+Open <http://localhost:8080>. The API is available at <http://localhost:8000>; interactive API docs are at <http://localhost:8000/docs>. MLflow's UI is at <http://localhost:5000>.
 
-Alternatively, if the artifact is not mounted, configure `MLFLOW_TRACKING_URI` and `MLFLOW_MODEL_URI` in an untracked `.env` file and make the MLflow registry reachable from the API container. The defaults target MLflow on the host at port 5000 and model `models:/hair-loss-classifier/1`.
+To point at an MLflow instance running on your own machine instead of the containerized one, set `MLFLOW_TRACKING_URI=http://host.docker.internal:5000` in `.env`.
 
 Stop the services with `docker compose down`. Stored predictions survive this; `docker compose down -v` also deletes the database volume.
 
@@ -37,8 +39,9 @@ Stop the services with `docker compose down`. Stored predictions survive this; `
 
 - `api/`: validates raw fields, loads the registered MLflow model (with local joblib fallback), predicts, maps output IDs to readable labels, and logs each prediction to PostgreSQL (`api/db.py`).
 - `frontend/`: renders the input form and calls the API over the Compose network.
+- `mlflow`: the official MLflow server image, with its own data volume. Registry, not a file on anyone's laptop.
 - `db/init.sql`: creates the `predictions` and `evidently_metrics` tables the first time PostgreSQL starts.
-- `docker-compose.yml`: starts the API, frontend and PostgreSQL as separate containers.
+- `docker-compose.yml`: starts MLflow, the API, the frontend, and PostgreSQL as separate containers.
 
 ## Prediction log (PostgreSQL)
 

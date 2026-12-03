@@ -9,10 +9,15 @@ services:
     environment:
       # mlflow 3.x rejects requests whose Host header isn't on an allowlist (DNS-rebinding
       # protection). Setting this env var REPLACES the default list rather than extending
-      # it, so we list both: mlflow:5000 for the api container's requests (Host: mlflow:5000),
-      # and the usual localhost/127.0.0.1 forms so http://localhost:5000 keeps working too,
-      # e.g. when running train_insy684.py from the host against the mapped port.
-      MLFLOW_SERVER_ALLOWED_HOSTS: "mlflow:5000,localhost,localhost:*,127.0.0.1,127.0.0.1:*"
+      # it, so we list every host we actually expect: mlflow:5000 for the api container's
+      # requests, and localhost/127.0.0.1 for running train_insy684.py from the host
+      # against the mapped port. host.docker.internal:* is included best-effort for anyone
+      # whose .env still has the pre-this-PR default (MLFLOW_TRACKING_URI pointing at
+      # MLflow on the host) - on some Docker Desktop setups that hostname loops back into
+      # this container's published port, but that path is host/OS-dependent and wasn't
+      # reproducible in testing on Windows+WSL2, so the real fix is re-copying
+      # .env.example (see README).
+      MLFLOW_SERVER_ALLOWED_HOSTS: "mlflow:5000,localhost,localhost:*,127.0.0.1,127.0.0.1:*,host.docker.internal:*"
     ports:
       - "5000:5000"
     volumes:
