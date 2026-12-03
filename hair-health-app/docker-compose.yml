@@ -1,26 +1,54 @@
 services:
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.18.0  # match the mlflow client version used everywhere else
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri sqlite:///mlflow-data/mlflow.db
+      --default-artifact-root mlflow-artifacts:/
+      --artifacts-destination /mlflow-data/artifacts
+    environment:
+      # mlflow 3.x rejects requests whose Host header isn't on an allowlist (DNS-rebinding
+      # protection). Setting this env var REPLACES the default list rather than extending
+      # it, so we list both: mlflow:5000 for the api container's requests (Host: mlflow:5000),
+      # and the usual localhost/127.0.0.1 forms so http://localhost:5000 keeps working too,
+      # e.g. when running train_insy684.py from the host against the mapped port.
+      MLFLOW_SERVER_ALLOWED_HOSTS: "mlflow:5000,localhost,localhost:*,127.0.0.1,127.0.0.1:*"
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflow-data:/mlflow-data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
   api:
     build: ./api
     ports:
       - "8000:8000"
     environment:
       MODEL_PATH: /app/model/model.joblib
-      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://host.docker.internal:5000}
+      # Now points at the mlflow service above, so the stack is self-contained.
+      # Override in .env (e.g. http://host.docker.internal:5000) to use a
+      # tracking server running on your machine instead.
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
       MLFLOW_MODEL_URI: ${MLFLOW_MODEL_URI:-models:/hair-loss-classifier/1}
       # Where to log predictions (the postgres service below). Same values as in .env.
       POSTGRES_HOST: postgres
       POSTGRES_USER: ${POSTGRES_USER:-hairloss}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (copy .env.example to .env)}
       POSTGRES_DB: ${POSTGRES_DB:-hairloss}
-    depends_on:
-      postgres:
-        condition: service_healthy   # start the API only once the database accepts connections
     extra_hosts:
       # host.docker.internal resolves on Docker Desktop (Mac/Windows) automatically;
       # this mapping makes it resolve on Linux too, where it's not built in.
       - "host.docker.internal:host-gateway"
     volumes:
       - ./model:/app/model:ro
+    depends_on:
+      mlflow:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy   # start the API only once the database accepts connections
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
@@ -67,3 +95,4 @@ services:
 
 volumes:
   pgdata:
+  mlflow-data:
