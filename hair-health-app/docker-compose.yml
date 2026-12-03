@@ -7,6 +7,14 @@ services:
       MODEL_PATH: /app/model/model.joblib
       MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://host.docker.internal:5000}
       MLFLOW_MODEL_URI: ${MLFLOW_MODEL_URI:-models:/hair-loss-classifier/1}
+      # Where to log predictions (the postgres service below). Same values as in .env.
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-hairloss}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (copy .env.example to .env)}
+      POSTGRES_DB: ${POSTGRES_DB:-hairloss}
+    depends_on:
+      postgres:
+        condition: service_healthy   # start the API only once the database accepts connections
     extra_hosts:
       # host.docker.internal resolves on Docker Desktop (Mac/Windows) automatically;
       # this mapping makes it resolve on Linux too, where it's not built in.
@@ -27,6 +35,24 @@ services:
     depends_on:
       api:
         condition: service_healthy
+  postgres:
+    image: postgres:16-alpine   # same PostgreSQL 16, smaller image
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hairloss}
+      # No default on purpose: the password must come from .env, never from this file.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (copy .env.example to .env)}
+      POSTGRES_DB: ${POSTGRES_DB:-hairloss}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data              # keeps the data across "docker compose down"
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro   # runs once, on first start
+    healthcheck:
+      # $$ stops compose from substituting the variable, so the container's own value is used
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
   simulator:
     build: ./simulator
     profiles: ["simulate"]   # not started by "docker compose up"; run it on demand
@@ -38,3 +64,6 @@ services:
     depends_on:
       api:
         condition: service_healthy
+
+volumes:
+  pgdata:

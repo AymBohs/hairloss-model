@@ -11,29 +11,44 @@ flowchart LR
   U[User] -->|profile form| F[Flask frontend]
   F -->|POST /predict: raw feature values| A[FastAPI model API]
   A -->|registry first, local joblib fallback| M[MLflow Model Registry]
+  A -->|logs every prediction| P[(PostgreSQL)]
   A -->|class ID and label| F
   F -->|readable result| U
 ```
 
 ## Start locally
 
-The trained artifact is deliberately not committed. The API first loads `models:/hair-loss-classifier/1` from the configured MLflow registry. If the registry is unavailable, place the generated `model.joblib` in `model/model.joblib` for local fallback. Then run:
+The trained artifact is deliberately not committed. The API first loads `models:/hair-loss-classifier/1` from the configured MLflow registry. If the registry is unavailable, place the generated `model.joblib` in `model/model.joblib` for local fallback. Then create your local `.env` (it is gitignored; you may change the placeholder password) and start the stack:
 
 ```sh
+cp .env.example .env          # PowerShell: Copy-Item .env.example .env
 docker compose up --build
 ```
+
+Without `.env`, compose stops with `Set POSTGRES_PASSWORD in .env`.
 
 Open <http://localhost:8080>. The API is available at <http://localhost:8000>; interactive API docs are at <http://localhost:8000/docs>.
 
 Alternatively, if the artifact is not mounted, configure `MLFLOW_TRACKING_URI` and `MLFLOW_MODEL_URI` in an untracked `.env` file and make the MLflow registry reachable from the API container. The defaults target MLflow on the host at port 5000 and model `models:/hair-loss-classifier/1`.
 
-Stop the services with `docker compose down`.
+Stop the services with `docker compose down`. Stored predictions survive this; `docker compose down -v` also deletes the database volume.
 
 ## Components
 
-- `api/`: validates raw fields, loads the registered MLflow model (with local joblib fallback), predicts, and maps output IDs to readable labels.
+- `api/`: validates raw fields, loads the registered MLflow model (with local joblib fallback), predicts, maps output IDs to readable labels, and logs each prediction to PostgreSQL (`api/db.py`).
 - `frontend/`: renders the input form and calls the API over the Compose network.
-- `docker-compose.yml`: starts the API and frontend as separate containers.
+- `db/init.sql`: creates the `predictions` and `evidently_metrics` tables the first time PostgreSQL starts.
+- `docker-compose.yml`: starts the API, frontend and PostgreSQL as separate containers.
+
+## Prediction log (PostgreSQL)
+
+Every successful `POST /predict` adds a row to the `predictions` table: the input features (JSON), the predicted class, the latency, and, when the simulator sends them, the true class and whether it was a drift run. Logging is best effort: if the database is down, the API still returns the prediction and prints `[db] could not log prediction` in its log. To look at the data:
+
+```sh
+docker compose exec postgres psql -U hairloss -d hairloss -c "SELECT id, ts, predicted_class, true_class, drift_run FROM predictions ORDER BY id DESC LIMIT 10;"
+```
+
+`evidently_metrics` stays empty until the Evidently job is added; it stores one row per metric per run (`metric`, `value`, `window_start`, `window_end`).
 
 ## Handoff requirements
 
@@ -41,7 +56,7 @@ The handoff referenced `train_insy684.py` and an MLflow-registered model. The mo
 
 ## Traffic simulator
 
-The simulator replays rows from the held-out test split (rows the model never trained on) against `POST /predict`. It is not started by `docker compose up`; run it on demand while the stack is up:
+The simulator replays rows from the held-out test split (rows the model never trained on) against `POST /predict`, sending each row's real label as `true_class` and `drift_run` (true with `--drift`), which the API stores in PostgreSQL. It is not started by `docker compose up`; run it on demand while the stack is up:
 
 ```sh
 docker compose run --rm --build simulator --n 200 --rate 5          # normal traffic

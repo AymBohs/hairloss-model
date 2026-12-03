@@ -1,8 +1,9 @@
 """Traffic simulator for the hair-loss model API.
 
 Replays rows from the held-out TEST split (rows the model never trained on)
-against POST /predict. With --drift, it shifts some features so the inputs
-and predictions change visibly on the monitoring dashboard.
+against POST /predict, together with each row's real label (true_class) and
+whether drift is on (drift_run). With --drift, it shifts some features so the
+inputs and predictions change visibly on the monitoring dashboard.
 
 Examples:
     python simulate.py --n 200 --rate 5
@@ -82,8 +83,11 @@ def main():
         features, true_label = rng.choice(rows)
         if args.drift:
             features = apply_drift(features, rng)
+        # true_class and drift_run are stored with the prediction in Postgres, so monitoring
+        # can measure accuracy and tell drifted traffic apart from normal traffic.
+        payload = {"features": features, "true_class": true_label, "drift_run": args.drift}
         try:
-            resp = requests.post(args.url, json={"features": features}, timeout=10)
+            resp = requests.post(args.url, json=payload, timeout=10)
             resp.raise_for_status()
             label = resp.json()["label"]
             predicted[label] += 1
