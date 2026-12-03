@@ -1,6 +1,7 @@
 """Train the hair-loss model, log it to MLflow, and register it.
 
-Run:  mlflow ui  (in another terminal), then  python train.py
+Runs as a Prefect flow (on demand, no scheduled deployment needed):
+    mlflow ui  (in another terminal), then  python train_insy684.py
 """
 import joblib
 import mlflow
@@ -9,6 +10,7 @@ import pandas as pd
 from imblearn.over_sampling import SMOTE
 from imblearn.pipeline import Pipeline
 from mlflow.models import infer_signature
+from prefect import flow, task
 from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
@@ -42,6 +44,7 @@ ORDINAL = {
 }
 
 
+@task
 def load_data():
     df = pd.read_csv(DATA).drop(columns=DROP)
     X = df.drop(columns=TARGET)
@@ -64,6 +67,36 @@ def build_pipeline(num_cols, C=1.0):
     ])
 
 
+@task
+def train_and_log(C, X_train, X_test, y_train, y_test, num_cols):
+    """Fit one LogisticRegression(C=...) run and log it to MLflow. Returns (f1, run_id, pipe)."""
+    with mlflow.start_run(run_name=f"logreg_C={C}") as run:
+        pipe = build_pipeline(num_cols, C).fit(X_train, y_train)
+        preds = pipe.predict(X_test)
+        f1 = f1_score(y_test, preds, average="macro")
+        mlflow.log_params({"model": "LogisticRegression", "C": C, "smote": True})
+        mlflow.log_metrics({"test_macro_f1": f1,
+                            "test_accuracy": accuracy_score(y_test, preds)})
+        mlflow.sklearn.log_model(
+        pipe, name="model",
+        signature=infer_signature(X_train, preds),
+        input_example=X_train.head(3),
+        skops_trusted_types=["imblearn.over_sampling._smote.base.SMOTE",
+                            "imblearn.pipeline.Pipeline"],
+        )
+        return f1, run.info.run_id, pipe
+
+
+@task
+def register_best(best):
+    """Register the best run's model in the MLflow Model Registry."""
+    f1, run_id, pipe = best
+    mlflow.register_model(f"runs:/{run_id}/model", "hair-loss-classifier")
+    joblib.dump(pipe, "model.joblib")  # local copy, handy for quick tests
+    print(f"Registered run {run_id} (macro-F1 {f1:.3f})")
+
+
+@flow
 def main():
     X_train, X_test, y_train, y_test = load_data()
     num_cols = [c for c in X_train.columns if c not in NOMINAL and c not in ORDINAL]
@@ -74,28 +107,11 @@ def main():
     # A few runs with different C values = "several experiments" for the rubric
     best = None
     for C in [0.01, 0.1, 1.0, 10.0]:
-        with mlflow.start_run(run_name=f"logreg_C={C}") as run:
-            pipe = build_pipeline(num_cols, C).fit(X_train, y_train)
-            preds = pipe.predict(X_test)
-            f1 = f1_score(y_test, preds, average="macro")
-            mlflow.log_params({"model": "LogisticRegression", "C": C, "smote": True})
-            mlflow.log_metrics({"test_macro_f1": f1,
-                                "test_accuracy": accuracy_score(y_test, preds)})
-            mlflow.sklearn.log_model(
-            pipe, name="model",
-            signature=infer_signature(X_train, preds),
-            input_example=X_train.head(3),
-            skops_trusted_types=["imblearn.over_sampling._smote.base.SMOTE",
-                                "imblearn.pipeline.Pipeline"],
-            )
-            if best is None or f1 > best[0]:
-                best = (f1, run.info.run_id, pipe)
+        f1, run_id, pipe = train_and_log(C, X_train, X_test, y_train, y_test, num_cols)
+        if best is None or f1 > best[0]:
+            best = (f1, run_id, pipe)
 
-    # Register the best run's model in the MLflow Model Registry
-    f1, run_id, pipe = best
-    mlflow.register_model(f"runs:/{run_id}/model", "hair-loss-classifier")
-    joblib.dump(pipe, "model.joblib")  # local copy, handy for quick tests
-    print(f"Registered run {run_id} (macro-F1 {f1:.3f})")
+    register_best(best)
 
 
 if __name__ == "__main__":
