@@ -9,7 +9,7 @@ services:
     environment:
       MLFLOW_SERVER_ALLOWED_HOSTS: "mlflow:5000,localhost,localhost:*,127.0.0.1,127.0.0.1:*"
     ports:
-     - "5001:5000"
+      - "5000:5000"
     volumes:
       - mlflow-data:/mlflow-data
     healthcheck:
