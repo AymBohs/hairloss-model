@@ -17,6 +17,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install ruff pytest httpx
+          pip install -r requirements.txt
           pip install -r hair-health-app/api/requirements.txt
           pip install -r hair-health-app/frontend/requirements.txt
 
