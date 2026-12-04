@@ -5,12 +5,13 @@ import os
 import time
 from pathlib import Path
 from typing import Any, Literal
-from prometheus_fastapi_instrumentator import Instrumentator
+
 import joblib
 import pandas as pd
 from db import log_prediction  # our api/db.py: writes predictions to Postgres
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_fastapi_instrumentator import Instrumentator
 from pydantic import BaseModel, ConfigDict
 
 LABELS = ["No_Hair_Loss", "Mild", "Moderate", "Severe"]
