@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+
+    env:
+      POSTGRES_PASSWORD: ci-test-password
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install ruff pytest httpx
+          pip install -r requirements.txt
+          pip install -r hair-health-app/api/requirements.txt
+          pip install -r hair-health-app/frontend/requirements.txt
+          pip install -r hair-health-app/drift_monitor/requirements.txt
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Unit tests
+        run: pytest hair-health-app/tests --ignore=hair-health-app/tests/test_integration.py
+
+      - name: Start MLflow and PostgreSQL
+        run: docker compose -f hair-health-app/docker-compose.yml up -d --wait mlflow postgres
+
+      - name: Train and register model
+        run: |
+          python train_insy684.py
+          mkdir -p hair-health-app/model
+          cp model.joblib hair-health-app/model/model.joblib
+
+      - name: Start Docker API
+        run: docker compose -f hair-health-app/docker-compose.yml up -d --build --wait api
+
+      - name: Integration test
+        env:
+          RUN_INTEGRATION_TESTS: "1"
+          INTEGRATION_API_URL: http://localhost:8000
+        run: pytest -v hair-health-app/tests/test_integration.py
+
+      - name: Docker logs
+        if: failure()
+        run: docker compose -f hair-health-app/docker-compose.yml logs
+
+      - name: Stop Docker services
+        if: always()
+        run: docker compose -f hair-health-app/docker-compose.yml down -v

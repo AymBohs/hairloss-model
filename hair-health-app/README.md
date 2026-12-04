@@ -11,23 +11,29 @@ flowchart LR
   U[User] -->|profile form| F[Flask frontend]
   F -->|POST /predict: raw feature values| A[FastAPI model API]
   A -->|registry first, local joblib fallback| M[MLflow Model Registry]
+  A -->|logs every prediction| P[(PostgreSQL)]
   A -->|class ID and label| F
   F -->|readable result| U
+  D[Drift monitor: Evidently] -->|reads latest 200 predictions| P
+  D -->|writes drift and accuracy metrics| P
 ```
 
 ## Start locally
 
-The trained artifact is deliberately not committed. The API first loads `models:/hair-loss-classifier/1` from the configured MLflow registry. If the registry is unavailable, place the generated `model.joblib` in `model/model.joblib` for local fallback. Then run:
+The trained artifact is deliberately not committed. The API first loads `models:/hair-loss-classifier/1` from the configured MLflow registry. If the registry is unavailable, place the generated `model.joblib` in `model/model.joblib` for local fallback. Then create your local `.env` (it is gitignored; you may change the placeholder password) and start the stack:
 
 ```sh
+cp .env.example .env          # PowerShell: Copy-Item .env.example .env
 docker compose up --build
 ```
+
+Without `.env`, compose stops with `Set POSTGRES_PASSWORD in .env`.
 
 Open <http://localhost:8080>. The API is available at <http://localhost:8000>; interactive API docs are at <http://localhost:8000/docs>.
 
 Alternatively, if the artifact is not mounted, configure `MLFLOW_TRACKING_URI` and `MLFLOW_MODEL_URI` in an untracked `.env` file and make the MLflow registry reachable from the API container. The defaults target MLflow on the host at port 5000 and model `models:/hair-loss-classifier/1`.
 
-Stop the services with `docker compose down`.
+Stop the services with `docker compose down`. Stored predictions survive this; `docker compose down -v` also deletes the database volume.
 
 ## Grafana monitoring and drift detection
 
@@ -47,7 +53,7 @@ Open Grafana at <http://localhost:3000>, then select **Dashboards → Hair Healt
 
 ## Components
 
-- `api/`: validates raw fields, loads the registered MLflow model (with local joblib fallback), predicts, and maps output IDs to readable labels.
+- `api/`: validates raw fields, loads the registered MLflow model (with local joblib fallback), predicts, maps output IDs to readable labels, and logs each prediction to PostgreSQL (`api/db.py`).
 - `frontend/`: renders the input form and calls the API over the Compose network.
 - `docker-compose.yml`: starts the API, frontend, MLflow, PostgreSQL, Prometheus, Grafana, and drift monitor. The traffic simulator runs on demand.
 
