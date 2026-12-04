@@ -6,4 +6,4 @@ imbalanced-learn==0.14.2
 joblib==1.4.2
 mlflow==3.18.0
 psycopg2-binary==2.9.10
-prometheus-fastapi-instrumentator==7.1.0
+prometheus-fastapi-instrumentator==8.0.1
