@@ -11,6 +11,7 @@ import pandas as pd
 from db import log_prediction  # our api/db.py: writes predictions to Postgres
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_fastapi_instrumentator import Instrumentator
 from pydantic import BaseModel, ConfigDict
 
 LABELS = ["No_Hair_Loss", "Mild", "Moderate", "Severe"]
@@ -46,6 +47,7 @@ CATEGORIES: dict[str, list[str]] = {
 }
 
 app = FastAPI(title="Hair Health Classification API", version="1.0.0")
+Instrumentator().instrument(app).expose(app)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"], allow_headers=["*"])
 model: Any | None = None
 load_error: str | None = None
