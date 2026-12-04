@@ -18,6 +18,9 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Create CI environment file
+        run: cp hair-health-app/.env.example hair-health-app/.env
+
       - name: Install dependencies
         run: |
           pip install ruff pytest httpx
