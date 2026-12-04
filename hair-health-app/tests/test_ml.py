@@ -30,7 +30,9 @@ def dataset():
 
 @pytest.fixture(scope="module")
 def trained_model():
-    X_train, X_test, y_train, y_test = load_data.fn()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.chdir(ROOT)
+        X_train, X_test, y_train, y_test = load_data.fn()
 
     num_cols = [
         c for c in X_train.columns
