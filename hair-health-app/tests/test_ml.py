@@ -126,3 +126,19 @@ def test_sensible_predictions(trained_model):
     assert (probabilities >= 0).all()
     assert (probabilities <= 1).all()
     assert np.allclose(probabilities.sum(axis=1), 1.0)
+
+
+def test_family_history_effect(trained_model):
+    """Check that family history increases predicted hair-loss risk."""
+    model, _, X_test, _, _ = trained_model
+
+    without_history = X_test.copy()
+    with_history = X_test.copy()
+
+    without_history["family_history"] = "No"
+    with_history["family_history"] = "Yes"
+
+    risk_without = model.predict_proba(without_history)[:, 2:].sum(axis=1)
+    risk_with = model.predict_proba(with_history)[:, 2:].sum(axis=1)
+
+    assert risk_with.mean() > risk_without.mean()
