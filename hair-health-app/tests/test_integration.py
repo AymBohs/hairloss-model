@@ -19,6 +19,7 @@ def test_container_integration():
         response = client.get("/health")
         assert response.status_code == 200
         assert response.json()["model_loaded"] is True
+        assert response.json()["detail"] is None
 
         # Build a valid request using the API schema.
         response = client.get("/schema")
