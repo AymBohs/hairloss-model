@@ -92,6 +92,25 @@ services:
     depends_on:
       api:
         condition: service_healthy
+  drift-monitor:
+    build: ./drift_monitor
+    environment:
+      # Same database as the API: reads `predictions`, writes `evidently_metrics`
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-hairloss}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (copy .env.example to .env)}
+      POSTGRES_DB: ${POSTGRES_DB:-hairloss}
+      DATA_PATH: /data/hair_health_dataset.csv   # reference = training split of this CSV
+      WINDOW_SIZE: ${WINDOW_SIZE:-200}
+      INTERVAL_SECONDS: ${INTERVAL_SECONDS:-60}
+      DRIFT_THRESHOLD: ${DRIFT_THRESHOLD:-0.25}
+      RETRAIN_COOLDOWN_SECONDS: ${RETRAIN_COOLDOWN_SECONDS:-3600}
+    volumes:
+      - ../hair_health_dataset.csv:/data/hair_health_dataset.csv:ro
+    depends_on:
+      postgres:
+        condition: service_healthy   # start only once the database accepts connections
+    restart: unless-stopped   # come back up if it ever crashes
   prometheus:
     image: prom/prometheus:v3.5.0
     ports:

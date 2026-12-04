@@ -48,13 +48,27 @@ def load_test_rows(path):
 
 
 def apply_drift(features, rng):
-    """Shift a row so it looks like a different (older, more stressed) population."""
+    """Shift a row so it looks like a different population: older, more stressed, with a
+    less healthy lifestyle. 11 of the 34 columns change, so drift stands out clearly above
+    the sampling noise of a 200-row monitoring window (Evidently drift share ~0.32-0.41
+    drifted vs ~0.06-0.15 normal)."""
     drifted = dict(features)
     if features["age"] is not None:  # skip rows with a missing age instead of crashing
         drifted["age"] = features["age"] + 15
     if rng.random() < 0.8:
         drifted["family_history"] = "Yes"
     drifted["stress_level"] = "High"
+    # Less healthy lifestyle; max/min keep each value inside the range seen in the dataset
+    drifted["sleep_hours"] = max(3.0, round(features["sleep_hours"] - 2, 1))
+    drifted["exercise_frequency_per_week"] = max(0, features["exercise_frequency_per_week"] - 2)
+    drifted["water_intake_liters"] = max(0.5, round(features["water_intake_liters"] - 0.8, 1))
+    drifted["bmi"] = min(40.0, round(features["bmi"] + 4, 1))
+    if rng.random() < 0.6:
+        drifted["smoking_status"] = "Current"
+    if rng.random() < 0.6:
+        drifted["alcohol_consumption"] = "Regular"
+    drifted["environmental_exposure"] = "High"
+    drifted["heat_styling_frequency"] = rng.choice(["Frequent", "Daily"])
     return drifted
 
 
