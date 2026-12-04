@@ -24,6 +24,7 @@ jobs:
           pip install -r requirements.txt
           pip install -r hair-health-app/api/requirements.txt
           pip install -r hair-health-app/frontend/requirements.txt
+          pip install -r hair-health-app/drift_monitor/requirements.txt
 
       - name: Lint
         run: ruff check .
