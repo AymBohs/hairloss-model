@@ -132,8 +132,10 @@ def run_monitor() -> None:
                 now = time.monotonic()
                 if metrics["dataset_drift"] == 1:
                     if last_retrain_trigger is None or now - last_retrain_trigger >= RETRAIN_COOLDOWN.total_seconds():
-                        LOG.warning("Dataset drift detected; would trigger retraining (cooldown: 1 hour; training is not wired yet)")
-                        last_retrain_trigger = now
+                        LOG.warning(
+                           "Dataset drift detected; would trigger retraining "
+                            "(cooldown: 1 hour; training is not wired yet)"
+                        )
         except Exception:
             LOG.exception("Monitoring cycle failed; will retry in %s seconds", POLL_SECONDS)
         time.sleep(POLL_SECONDS)
