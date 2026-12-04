@@ -5,7 +5,7 @@ import os
 import time
 from pathlib import Path
 from typing import Any, Literal
-
+from prometheus_fastapi_instrumentator import Instrumentator
 import joblib
 import pandas as pd
 from db import log_prediction  # our api/db.py: writes predictions to Postgres
@@ -46,6 +46,7 @@ CATEGORIES: dict[str, list[str]] = {
 }
 
 app = FastAPI(title="Hair Health Classification API", version="1.0.0")
+Instrumentator().instrument(app).expose(app)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"], allow_headers=["*"])
 model: Any | None = None
 load_error: str | None = None

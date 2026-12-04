@@ -92,7 +92,14 @@ services:
     depends_on:
       api:
         condition: service_healthy
-
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - api
 volumes:
   pgdata:
   mlflow-data:
