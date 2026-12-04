@@ -19,7 +19,7 @@ jobs:
 
     strategy:
       matrix:
-        service: [api, frontend]
+        service: [api, frontend, drift_monitor]
 
     steps:
       - uses: actions/checkout@v4
