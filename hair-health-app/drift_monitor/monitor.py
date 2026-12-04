@@ -116,6 +116,17 @@ def persist_metrics(metrics: dict[str, float], window_start: Any, window_end: An
         )
 
 
+def retrain_trigger_due(
+    dataset_drift: float,
+    last_trigger: float | None,
+    now: float,
+) -> bool:
+    return dataset_drift == 1 and (
+        last_trigger is None
+        or now - last_trigger >= RETRAIN_COOLDOWN.total_seconds()
+    )
+
+
 def run_monitor() -> None:
     reference = load_reference()
     LOG.info("Loaded %d training-reference rows and %d feature columns", len(reference), len(reference.columns))
@@ -130,12 +141,14 @@ def run_monitor() -> None:
                 persist_metrics(metrics, start, end)
                 LOG.info("Stored monitoring metrics: %s", metrics)
                 now = time.monotonic()
-                if metrics["dataset_drift"] == 1:
-                    if last_retrain_trigger is None or now - last_retrain_trigger >= RETRAIN_COOLDOWN.total_seconds():
-                        LOG.warning(
-                           "Dataset drift detected; would trigger retraining "
-                            "(cooldown: 1 hour; training is not wired yet)"
-                        )
+                if retrain_trigger_due(
+                    metrics["dataset_drift"], last_retrain_trigger, now
+                ):
+                    LOG.warning(
+                        "Dataset drift detected; would trigger retraining "
+                        "(cooldown: 1 hour; training is not wired yet)"
+                    )
+                    last_retrain_trigger = now
         except Exception:
             LOG.exception("Monitoring cycle failed; will retry in %s seconds", POLL_SECONDS)
         time.sleep(POLL_SECONDS)
