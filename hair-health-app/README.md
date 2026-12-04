@@ -29,12 +29,39 @@ Alternatively, if the artifact is not mounted, configure `MLFLOW_TRACKING_URI` a
 
 Stop the services with `docker compose down`.
 
+## Grafana monitoring and drift detection
+
+Prometheus scrapes the FastAPI `/metrics` endpoint. Grafana is provisioned with Prometheus and PostgreSQL data sources and a dashboard for request rate, p95 latency, 5xx error share, Evidently drift share, dataset drift, accuracy, and macro-F1.
+
+The `drift-monitor` service compares the latest 200 prediction features with the stratified 80/20 training split every 60 seconds using Evidently 0.7.23 `DataDriftPreset`. It writes `share_of_drifted_columns`, `drifted_columns_count`, `dataset_drift`, `accuracy`, `macro_f1`, `window_rows`, and `labelled_rows` to `evidently_metrics`. Accuracy and macro-F1 use only predictions with a `true_class` label. When dataset drift is detected, it logs a retrain trigger with a one-hour cooldown; it does not start training because no Prefect deployment is configured.
+
+Open Grafana at <http://localhost:3000>, then select **Dashboards → Hair Health → Hair Health API Observability**. The default local username is `admin`; use `GRAFANA_ADMIN_PASSWORD` from `.env`.
+
+### Normal traffic
+
+![Grafana dashboard under normal traffic](screenshots/grafana-normal.png)
+
+### Drifted traffic
+
+![Grafana dashboard after drift](screenshots/grafana-drift.png)
+
 ## Components
 
 - `api/`: validates raw fields, loads the registered MLflow model (with local joblib fallback), predicts, and maps output IDs to readable labels.
 - `frontend/`: renders the input form and calls the API over the Compose network.
-- `docker-compose.yml`: starts the API and frontend as separate containers.
+- `docker-compose.yml`: starts the API, frontend, MLflow, PostgreSQL, Prometheus, Grafana, and drift monitor. The traffic simulator runs on demand.
 
 ## Handoff requirements
 
 The handoff referenced `train_insy684.py` and an MLflow-registered model. The model artifact and dataset were not included with the provided files, so they must be produced by the existing training workflow before predictions can run. If MLflow reports untrusted `imblearn` types while loading the registry model, use the local joblib pipeline (or register the trusted model using the training script's existing `skops_trusted_types` setting).
+
+## Traffic simulator
+
+The simulator replays rows from the held-out test split (rows the model never trained on) against `POST /predict`, sending each row's original label as `true_class` and `drift_run` (true with `--drift`), which the API stores in PostgreSQL. It is not started by `docker compose up`; run it on demand while the stack is up:
+
+```sh
+docker compose run --rm --build simulator --n 200 --rate 5          # normal traffic
+docker compose run --rm simulator --n 200 --rate 5 --drift          # drifted traffic
+```
+
+Arguments after `simulator` replace the defaults, so always pass `--n` and `--rate` explicitly. `--drift` shifts 11 of the 34 input features toward an older, more stressed, less healthy population; numeric values are clamped to the dataset's observed ranges and categorical values use categories in the dataset. Run it locally from hair-health-app/ with `python simulator/simulate.py --n 100 --rate 10` (add `--drift` for drifted traffic).

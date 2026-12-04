@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import joblib
 import pandas as pd
+from db import log_prediction  # our api/db.py: writes predictions to Postgres
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from prometheus_fastapi_instrumentator import Instrumentator
 from pydantic import BaseModel, ConfigDict
 
 LABELS = ["No_Hair_Loss", "Mild", "Moderate", "Severe"]
@@ -40,10 +43,11 @@ CATEGORIES: dict[str, list[str]] = {
     "environmental_exposure": ["Low", "Moderate", "High"],
     "recent_significant_weight_loss": ["No", "Yes"],
     "family_history": ["No", "Yes"],
-    "treatment_history": ["Ayurvedic", "Finasteride", "Minoxidil", "No_Treatment", "Other", "PRP_Therapy"],
+    "treatment_history": ["Ayurvedic_Home_Remedies", "Finasteride", "Hair_Transplant", "Minoxidil", "No_Treatment", "Other", "PRP_Therapy"],
 }
 
 app = FastAPI(title="Hair Health Classification API", version="1.0.0")
+Instrumentator().instrument(app).expose(app)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"], allow_headers=["*"])
 model: Any | None = None
 load_error: str | None = None
@@ -105,6 +109,9 @@ def startup() -> None:
 class PredictionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     features: dict[str, Any]
+    # Optional, sent only by the traffic simulator, and stored in Postgres for monitoring.
+    true_class: Literal["No_Hair_Loss", "Mild", "Moderate", "Severe"] | None = None
+    drift_run: bool = False
 
 
 @app.get("/health")
@@ -119,6 +126,7 @@ def schema() -> dict[str, Any]:
 
 @app.post("/predict")
 def predict(request: PredictionRequest) -> dict[str, Any]:
+    started = time.perf_counter()  # for latency_ms in the predictions table
     if model is None:
         raise HTTPException(status_code=503, detail="The model is not loaded. Add model.joblib to the model directory or configure MLflow.")
     fields = model_fields()
@@ -145,6 +153,15 @@ def predict(request: PredictionRequest) -> dict[str, Any]:
             if class_id not in range(len(LABELS)):
                 raise ValueError("Model returned a class outside the documented range 0-3.")
             label = LABELS[class_id]
-        return {"class_id": class_id, "label": label}
     except (TypeError, ValueError, KeyError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # Only successful predictions are logged. log_prediction never raises, so a database
+    # problem cannot turn a good prediction into an error.
+    log_prediction(
+        features=row,
+        predicted_class=label,
+        latency_ms=(time.perf_counter() - started) * 1000,
+        true_class=request.true_class,
+        drift_run=request.drift_run,
+    )
+    return {"class_id": class_id, "label": label}

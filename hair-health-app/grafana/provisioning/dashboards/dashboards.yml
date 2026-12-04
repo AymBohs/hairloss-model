@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: Hair Health
+    orgId: 1
+    folder: Hair Health
+    type: file
+    disableDeletion: true
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards
