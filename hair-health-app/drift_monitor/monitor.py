@@ -16,9 +16,11 @@ from evidently.presets import DataDriftPreset
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import train_test_split
 
-logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s %(message)s",
+)
 LOG = logging.getLogger("drift-monitor")
-
 DATA_PATH = Path(os.getenv("DATA_PATH", "/data/hair_health_dataset.csv"))
 TARGET = "hair_loss_class"
 DROP = ["hair_health_score", "record_id", "age_of_onset_years"]
