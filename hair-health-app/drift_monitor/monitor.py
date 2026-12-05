@@ -1,50 +1,40 @@
-"""Monitoring job: every INTERVAL_SECONDS, compare the latest predictions with the training data.
+"""Compare recent predictions with the training split and persist monitoring metrics."""
+from __future__ import annotations
 
-Each run:
-  1. reads the WINDOW_SIZE most recent rows from the `predictions` table
-  2. computes drift (Evidently) and, on rows with a true_class, accuracy and macro-F1
-  3. writes one row per metric into `evidently_metrics` (Grafana reads it from there)
-  4. if dataset drift is detected, triggers retraining (at most once per cooldown)
-
-Run once for a quick check:  python monitor.py --once
-"""
-import argparse
+import json
+import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import psycopg2
-from drift import compute_drift, compute_performance, load_reference
+from drift import compute_drift  # drift_monitor/drift.py: Evidently drift, unit tested in tests/test_drift.py
+from sklearn.metrics import accuracy_score, f1_score
+from sklearn.model_selection import train_test_split
 
-DATA_PATH = os.getenv(
-    "DATA_PATH",
-    str(Path(__file__).resolve().parent.parent.parent / "hair_health_dataset.csv"),
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s %(message)s",
 )
-WINDOW_SIZE = int(os.getenv("WINDOW_SIZE", "200"))  # how many recent predictions to compare
-# Wait for a full window: with fewer rows, sampling noise alone pushes the drift share over the
-# threshold (normal traffic measured: ~0.38 at 50 rows, ~0.21 at 100, ~0.10 at 200)
-MIN_ROWS = int(os.getenv("MIN_ROWS", str(WINDOW_SIZE)))
-INTERVAL_SECONDS = int(os.getenv("INTERVAL_SECONDS", "60"))
-DRIFT_THRESHOLD = float(os.getenv("DRIFT_THRESHOLD", "0.25"))  # share of drifted columns
-RETRAIN_COOLDOWN_SECONDS = int(os.getenv("RETRAIN_COOLDOWN_SECONDS", "3600"))
-
-SELECT_SQL = """
-    SELECT ts, features, predicted_class, true_class
-    FROM predictions
-    ORDER BY ts DESC
-    LIMIT %s
-"""
-INSERT_SQL = """
-    INSERT INTO evidently_metrics (window_start, window_end, metric, value)
-    VALUES (%s, %s, %s, %s)
-"""
+LOG = logging.getLogger("drift-monitor")
+DATA_PATH = Path(os.getenv("DATA_PATH", "/data/hair_health_dataset.csv"))
+TARGET = "hair_loss_class"
+DROP = ["hair_health_score", "record_id", "age_of_onset_years"]
+CLASSES = ["No_Hair_Loss", "Mild", "Moderate", "Severe"]
+WINDOW_SIZE = int(os.getenv("WINDOW_SIZE", "200"))
+POLL_SECONDS = int(os.getenv("POLL_SECONDS", "60"))
+# Dataset drift = at least this share of columns drifted. Evidently's own default is 0.5,
+# which the simulator's --drift (11 of 34 columns) can never reach.
+DRIFT_THRESHOLD = float(os.getenv("DRIFT_THRESHOLD", "0.25"))
+RETRAIN_COOLDOWN = timedelta(hours=1)
 
 
-def connect():
+def db_connect():
     return psycopg2.connect(
-        host=os.getenv("POSTGRES_HOST", "localhost"),
+        host=os.getenv("POSTGRES_HOST", "postgres"),
         port=os.getenv("POSTGRES_PORT", "5432"),
         user=os.getenv("POSTGRES_USER", "hairloss"),
         password=os.getenv("POSTGRES_PASSWORD", ""),
@@ -53,87 +43,94 @@ def connect():
     )
 
 
-def fetch_window(conn, size):
-    """Latest `size` predictions as a DataFrame (psycopg2 turns JSONB into Python dicts)."""
-    with conn.cursor() as cur:
-        cur.execute(SELECT_SQL, (size,))
+def load_reference() -> pd.DataFrame:
+    df = pd.read_csv(DATA_PATH).drop(columns=DROP)
+    X = df.drop(columns=TARGET)
+    y = df[TARGET]
+    reference, _, _, _ = train_test_split(
+        X, y, test_size=0.2, random_state=42, stratify=y
+    )
+    return reference.reset_index(drop=True)
+
+
+def latest_predictions() -> list[tuple[Any, ...]]:
+    with db_connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT ts, features, predicted_class, true_class
+               FROM predictions ORDER BY ts DESC, id DESC LIMIT %s""",
+            (WINDOW_SIZE,),
+        )
         rows = cur.fetchall()
-    return pd.DataFrame(rows, columns=["ts", "features", "predicted_class", "true_class"])
+    return list(reversed(rows))
 
 
-def compute_metrics(reference_df, window):
-    """All metrics for one window, as {metric name: value}."""
-    current_df = pd.DataFrame(window["features"].tolist())  # one column per input field
-    metrics = {"window_rows": float(len(window))}
-    metrics.update(compute_drift(reference_df, current_df, DRIFT_THRESHOLD))
-    labelled = window.dropna(subset=["true_class"])
-    if len(labelled):  # only simulator traffic carries a true_class
-        metrics["labelled_rows"] = float(len(labelled))
-        metrics.update(compute_performance(labelled["true_class"], labelled["predicted_class"]))
-    return metrics
+def compute_metrics(rows: list[tuple[Any, ...]], reference: pd.DataFrame) -> tuple[dict[str, float], Any, Any]:
+    current = pd.DataFrame([r[1] if isinstance(r[1], dict) else json.loads(r[1]) for r in rows])
+    # compute_drift keeps the exact training columns/order and applies DRIFT_THRESHOLD.
+    drift = compute_drift(reference, current, DRIFT_THRESHOLD)
+
+    labelled = [(row[2], row[3]) for row in rows if row[3] is not None]
+    metrics = {
+        **drift,  # share_of_drifted_columns, drifted_columns_count, dataset_drift
+        "window_rows": float(len(rows)),
+        "labelled_rows": float(len(labelled)),
+    }
+    if labelled:
+        actual, predicted = zip(*labelled)
+        metrics["accuracy"] = float(accuracy_score(actual, predicted))
+        metrics["macro_f1"] = float(f1_score(actual, predicted, labels=CLASSES, average="macro", zero_division=0))
+    else:
+        metrics["accuracy"] = float("nan")
+        metrics["macro_f1"] = float("nan")
+    return metrics, rows[0][0], rows[-1][0]
 
 
-def write_metrics(conn, window_start, window_end, metrics):
-    # `with conn` commits all rows together, or none if one fails
-    with conn, conn.cursor() as cur:
-        cur.executemany(INSERT_SQL, [(window_start, window_end, name, value) for name, value in metrics.items()])
+def persist_metrics(metrics: dict[str, float], window_start: Any, window_end: Any) -> None:
+    with db_connect() as conn, conn.cursor() as cur:
+        cur.executemany(
+            """INSERT INTO evidently_metrics (window_start, window_end, metric, value)
+               VALUES (%s, %s, %s, %s)""",
+            [(window_start, window_end, name, value) for name, value in metrics.items()],
+        )
 
 
-def trigger_retraining():
-    # TODO: call the training flow once we agree how (Prefect deployment or direct call)
-    print("[monitor] drift above threshold, would trigger retraining", flush=True)
+def retrain_trigger_due(
+    dataset_drift: float,
+    last_trigger: float | None,
+    now: float,
+) -> bool:
+    return dataset_drift == 1 and (
+        last_trigger is None
+        or now - last_trigger >= RETRAIN_COOLDOWN.total_seconds()
+    )
 
 
-def run_once(reference_df, state):
-    """One monitoring run. `state` remembers things between runs (last window, last retrain)."""
-    conn = connect()
-    try:
-        window = fetch_window(conn, WINDOW_SIZE)
-        if len(window) < MIN_ROWS:
-            print(f"[monitor] only {len(window)} predictions (need {MIN_ROWS}), skipping", flush=True)
-            return
-        window_start, window_end = window["ts"].min(), window["ts"].max()
-        if window_end == state.get("last_window_end"):
-            print("[monitor] no new predictions since last run, skipping", flush=True)
-            return
-
-        metrics = compute_metrics(reference_df, window)
-        write_metrics(conn, window_start, window_end, metrics)
-        state["last_window_end"] = window_end
-        print(f"[monitor] {window_end:%Y-%m-%d %H:%M:%S} " + ", ".join(f"{k}={v:.3f}" for k, v in metrics.items()),
-              flush=True)
-    finally:
-        conn.close()
-
-    if metrics["dataset_drift"]:
-        now = time.time()
-        if now - state.get("last_retrain", 0) >= RETRAIN_COOLDOWN_SECONDS:
-            state["last_retrain"] = now
-            trigger_retraining()
-        else:
-            wait = RETRAIN_COOLDOWN_SECONDS - (now - state["last_retrain"])
-            print(f"[monitor] drift detected, retraining on cooldown for {wait:.0f}s more", flush=True)
-
-
-def main():
-    parser = argparse.ArgumentParser(description="Evidently drift monitor")
-    parser.add_argument("--once", action="store_true", help="run a single check and exit")
-    args = parser.parse_args()
-
-    reference_df = load_reference(DATA_PATH)
-    print(f"[monitor] reference: {len(reference_df)} training rows; window {WINDOW_SIZE}, "
-          f"threshold {DRIFT_THRESHOLD}, every {INTERVAL_SECONDS}s", flush=True)
-    state = {}
+def run_monitor() -> None:
+    reference = load_reference()
+    LOG.info("Loaded %d training-reference rows and %d feature columns", len(reference), len(reference.columns))
+    last_retrain_trigger: float | None = None
     while True:
         try:
-            run_once(reference_df, state)
-        except Exception as exc:  # a database hiccup must not stop the monitor for good
-            print(f"[monitor] run failed at {datetime.now(timezone.utc):%H:%M:%S}: "
-                  f"{type(exc).__name__}: {exc}", flush=True)
-        if args.once:
-            break
-        time.sleep(INTERVAL_SECONDS)
+            rows = latest_predictions()
+            if len(rows) < WINDOW_SIZE:
+                LOG.info("Waiting for %d predictions (currently have %d)", WINDOW_SIZE, len(rows))
+            else:
+                metrics, start, end = compute_metrics(rows, reference)
+                persist_metrics(metrics, start, end)
+                LOG.info("Stored monitoring metrics: %s", metrics)
+                now = time.monotonic()
+                if retrain_trigger_due(
+                    metrics["dataset_drift"], last_retrain_trigger, now
+                ):
+                    LOG.warning(
+                        "Dataset drift detected; would trigger retraining "
+                        "(cooldown: 1 hour; training is not wired yet)"
+                    )
+                    last_retrain_trigger = now
+        except Exception:
+            LOG.exception("Monitoring cycle failed; will retry in %s seconds", POLL_SECONDS)
+        time.sleep(POLL_SECONDS)
 
 
 if __name__ == "__main__":
-    main()
+    run_monitor()

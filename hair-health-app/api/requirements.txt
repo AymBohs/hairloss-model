@@ -1,4 +1,4 @@
-fastapi==0.115.6
+fastapi>=0.165,<0.166
 uvicorn[standard]==0.34.0
 pandas==2.2.3
 scikit-learn==1.7.2
@@ -6,4 +6,6 @@ imbalanced-learn==0.14.2
 joblib==1.4.2
 mlflow==3.18.0
 psycopg2-binary==2.9.10
-prometheus-fastapi-instrumentator==7.1.0
+prometheus-fastapi-instrumentator==8.0.1
+opentelemetry-api==1.46.1
+opentelemetry-sdk==1.46.1

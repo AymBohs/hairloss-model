@@ -1,0 +1,63 @@
+apiVersion: 1
+
+# Alert when Evidently reports at least half of input columns drifted in the
+# latest metric result from the last 15 minutes.
+groups:
+  - orgId: 1
+    name: hair-health-drift
+    folder: Hair Health
+    interval: 1m
+    rules:
+      - uid: drift-share-high
+        title: Drift share above 50%
+        condition: B
+        data:
+          - refId: A
+            datasourceUid: postgres
+            relativeTimeRange:
+              from: 900
+              to: 0
+            model:
+              datasource:
+                type: grafana-postgresql-datasource
+                uid: postgres
+              editorMode: code
+              format: time_series
+              rawQuery: true
+              rawSql: "SELECT ts AS time, value FROM evidently_metrics WHERE metric = 'share_of_drifted_columns' AND ts >= NOW() - INTERVAL '15 minutes' ORDER BY ts"
+              refId: A
+              sql:
+                columns: []
+                groupBy: []
+                limit: 50
+              type: table
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params: [0.5]
+                    type: gt
+                  operator:
+                    type: and
+                    params: []
+                  query:
+                    params: [A]
+                  reducer:
+                    type: last
+                    params: []
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: B
+              type: classic_conditions
+        noDataState: OK
+        execErrState: Error
+        for: 1m
+        annotations:
+          summary: More than half of the input columns are drifting.
+          description: Evidently's measured drift share is above 0.5.
+        labels:
+          severity: warning

@@ -1,17 +1,12 @@
 services:
   mlflow:
-    image: ghcr.io/mlflow/mlflow:v3.18.0  # match the mlflow client version used everywhere else
+    image: ghcr.io/mlflow/mlflow:v3.18.0
     command: >
       mlflow server --host 0.0.0.0 --port 5000
       --backend-store-uri sqlite:///mlflow-data/mlflow.db
       --default-artifact-root mlflow-artifacts:/
       --artifacts-destination /mlflow-data/artifacts
     environment:
-      # mlflow 3.x rejects requests whose Host header isn't on an allowlist (DNS-rebinding
-      # protection). Setting this env var REPLACES the default list rather than extending
-      # it, so we list both: mlflow:5000 for the api container's requests (Host: mlflow:5000),
-      # and the usual localhost/127.0.0.1 forms so http://localhost:5000 keeps working too,
-      # e.g. when running train_insy684.py from the host against the mapped port.
       MLFLOW_SERVER_ALLOWED_HOSTS: "mlflow:5000,localhost,localhost:*,127.0.0.1,127.0.0.1:*"
     ports:
       - "5000:5000"
@@ -22,25 +17,37 @@ services:
       interval: 10s
       timeout: 3s
       retries: 10
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hairloss}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-hairloss}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   api:
     build: ./api
     ports:
       - "8000:8000"
     environment:
       MODEL_PATH: /app/model/model.joblib
-      # Now points at the mlflow service above, so the stack is self-contained.
-      # Override in .env (e.g. http://host.docker.internal:5000) to use a
-      # tracking server running on your machine instead.
       MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
       MLFLOW_MODEL_URI: ${MLFLOW_MODEL_URI:-models:/hair-loss-classifier/1}
-      # Where to log predictions (the postgres service below). Same values as in .env.
       POSTGRES_HOST: postgres
       POSTGRES_USER: ${POSTGRES_USER:-hairloss}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (copy .env.example to .env)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-hairloss}
     extra_hosts:
-      # host.docker.internal resolves on Docker Desktop (Mac/Windows) automatically;
-      # this mapping makes it resolve on Linux too, where it's not built in.
       - "host.docker.internal:host-gateway"
     volumes:
       - ./model:/app/model:ro
@@ -48,12 +55,13 @@ services:
       mlflow:
         condition: service_healthy
       postgres:
-        condition: service_healthy   # start the API only once the database accepts connections
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
       timeout: 3s
       retries: 5
+
   frontend:
     build: ./frontend
     ports:
@@ -63,27 +71,10 @@ services:
     depends_on:
       api:
         condition: service_healthy
-  postgres:
-    image: postgres:16-alpine   # same PostgreSQL 16, smaller image
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-hairloss}
-      # No default on purpose: the password must come from .env, never from this file.
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (copy .env.example to .env)}
-      POSTGRES_DB: ${POSTGRES_DB:-hairloss}
-    ports:
-      - "5432:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data              # keeps the data across "docker compose down"
-      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro   # runs once, on first start
-    healthcheck:
-      # $$ stops compose from substituting the variable, so the container's own value is used
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+
   simulator:
     build: ./simulator
-    profiles: ["simulate"]   # not started by "docker compose up"; run it on demand
+    profiles: ["simulate"]
     environment:
       API_URL: http://api:8000/predict
       DATA_PATH: /data/hair_health_dataset.csv
@@ -92,25 +83,24 @@ services:
     depends_on:
       api:
         condition: service_healthy
+
   drift-monitor:
     build: ./drift_monitor
     environment:
-      # Same database as the API: reads `predictions`, writes `evidently_metrics`
+      DATA_PATH: /data/hair_health_dataset.csv
       POSTGRES_HOST: postgres
       POSTGRES_USER: ${POSTGRES_USER:-hairloss}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (copy .env.example to .env)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-hairloss}
-      DATA_PATH: /data/hair_health_dataset.csv   # reference = training split of this CSV
-      WINDOW_SIZE: ${WINDOW_SIZE:-200}
-      INTERVAL_SECONDS: ${INTERVAL_SECONDS:-60}
+      WINDOW_SIZE: 200
+      POLL_SECONDS: 60
       DRIFT_THRESHOLD: ${DRIFT_THRESHOLD:-0.25}
-      RETRAIN_COOLDOWN_SECONDS: ${RETRAIN_COOLDOWN_SECONDS:-3600}
     volumes:
       - ../hair_health_dataset.csv:/data/hair_health_dataset.csv:ro
     depends_on:
       postgres:
-        condition: service_healthy   # start only once the database accepts connections
-    restart: unless-stopped   # come back up if it ever crashes
+        condition: service_healthy
+
   prometheus:
     image: prom/prometheus:v3.5.0
     ports:
@@ -119,6 +109,26 @@ services:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     depends_on:
       - api
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      POSTGRES_USER: ${POSTGRES_USER:-hairloss}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-hairloss}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+      - postgres
+
 volumes:
   pgdata:
   mlflow-data:
+  grafana-data:

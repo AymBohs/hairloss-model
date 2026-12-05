@@ -35,57 +35,27 @@ Alternatively, if the artifact is not mounted, configure `MLFLOW_TRACKING_URI` a
 
 Stop the services with `docker compose down`. Stored predictions survive this; `docker compose down -v` also deletes the database volume.
 
+## Grafana monitoring and drift detection
+
+Prometheus scrapes the FastAPI `/metrics` endpoint. Grafana is provisioned with Prometheus and PostgreSQL data sources and a dashboard for request rate, p95 latency, 5xx error share, Evidently drift share, dataset drift, accuracy, and macro-F1.
+
+The `drift-monitor` service compares the latest 200 prediction features with the stratified 80/20 training split every 60 seconds using Evidently 0.7.23 `DataDriftPreset`. It writes `share_of_drifted_columns`, `drifted_columns_count`, `dataset_drift`, `accuracy`, `macro_f1`, `window_rows`, and `labelled_rows` to `evidently_metrics`. Accuracy and macro-F1 use only predictions with a `true_class` label. When dataset drift is detected, it logs a retrain trigger with a one-hour cooldown; it does not start training because no Prefect deployment is configured.
+
+Open Grafana at <http://localhost:3000>, then select **Dashboards → Hair Health → Hair Health API Observability**. The default local username is `admin`; use `GRAFANA_ADMIN_PASSWORD` from `.env`.
+
+### Normal traffic
+
+![Grafana dashboard under normal traffic](screenshots/grafana-normal.png)
+
+### Drifted traffic
+
+![Grafana dashboard after drift](screenshots/grafana-drift.png)
+
 ## Components
 
 - `api/`: validates raw fields, loads the registered MLflow model (with local joblib fallback), predicts, maps output IDs to readable labels, and logs each prediction to PostgreSQL (`api/db.py`).
 - `frontend/`: renders the input form and calls the API over the Compose network.
-- `db/init.sql`: creates the `predictions` and `evidently_metrics` tables the first time PostgreSQL starts.
-- `drift_monitor/`: every minute, compares recent predictions with the training data using Evidently and stores the results in `evidently_metrics` (see Drift monitoring below).
-- `docker-compose.yml`: starts the API, frontend, PostgreSQL and drift monitor as separate containers.
-
-## Prediction log (PostgreSQL)
-
-Every successful `POST /predict` adds a row to the `predictions` table: the input features (JSON), the predicted class, the latency, and, when the simulator sends them, the true class and whether it was a drift run. Logging is best effort: if the database is down, the API still returns the prediction and prints `[db] could not log prediction` in its log. To look at the data:
-
-```sh
-docker compose exec postgres psql -U hairloss -d hairloss -c "SELECT id, ts, predicted_class, true_class, drift_run FROM predictions ORDER BY id DESC LIMIT 10;"
-```
-
-The drift monitor writes its results to `evidently_metrics`, described below.
-
-## Drift monitoring (Evidently)
-
-The `drift-monitor` service (`drift_monitor/monitor.py`, evidently 0.7.23) starts with `docker compose up`. Every `INTERVAL_SECONDS` it:
-
-1. reads the latest `WINDOW_SIZE` rows of `predictions`;
-2. compares their input features with the reference data (the 80% training split of `hair_health_dataset.csv`, same split as training) using Evidently's `DataDriftPreset`, and computes accuracy and macro-F1 on rows that have a `true_class`;
-3. writes one row per metric to `evidently_metrics` (`ts`, `window_start`, `window_end`, `metric`, `value`);
-4. if `dataset_drift` is 1, triggers retraining, at most once per `RETRAIN_COOLDOWN_SECONDS`. For now this only logs `drift above threshold, would trigger retraining`; the call to the training flow is still to be connected.
-
-It skips a run when there are fewer than `WINDOW_SIZE` predictions or no new ones since the last run. The drift computation itself is in `drift_monitor/drift.py` (`compute_drift(reference_df, current_df)`), which has no database code and can be unit tested directly.
-
-Metric names (Grafana queries these):
-
-| `metric` | Meaning |
-|---|---|
-| `share_of_drifted_columns` | Share of the 34 input columns whose distribution drifted (0 to 1) |
-| `drifted_columns_count` | Number of drifted columns |
-| `dataset_drift` | 1 if `share_of_drifted_columns` >= `DRIFT_THRESHOLD`, else 0 |
-| `accuracy` | Accuracy on rows with a `true_class` (simulator traffic only) |
-| `macro_f1` | Macro-F1 on rows with a `true_class` |
-| `window_rows` | Rows in the compared window |
-| `labelled_rows` | Rows in the window with a `true_class` |
-
-Settings (environment variables, defaults in `docker-compose.yml`): `WINDOW_SIZE` (200), `INTERVAL_SECONDS` (60), `DRIFT_THRESHOLD` (0.25), `RETRAIN_COOLDOWN_SECONDS` (3600).
-
-Why these values: with small windows, random sampling alone makes columns look drifted. Measured on normal traffic, the drift share was about 0.38 with 50 rows, 0.21 with 100 and 0.10 with 200, so the monitor waits for 200 rows. With 200 rows, normal traffic scored 0.03 to 0.18 and `--drift` traffic 0.32 to 0.41, so the threshold sits at 0.25, between the two.
-
-Tested end to end: 200 normal rows gave `share_of_drifted_columns` 0.118, `dataset_drift` 0, accuracy 0.635; 200 `--drift` rows gave 0.382, `dataset_drift` 1 (retraining triggered), accuracy 0.10 to 0.27; more drifted rows within the hour logged the cooldown instead of triggering again. To look at the metrics:
-
-```sh
-docker compose logs -f drift-monitor
-docker compose exec postgres psql -U hairloss -d hairloss -c "SELECT ts, metric, value FROM evidently_metrics ORDER BY ts DESC LIMIT 14;"
-```
+- `docker-compose.yml`: starts the API, frontend, MLflow, PostgreSQL, Prometheus, Grafana, and drift monitor. The traffic simulator runs on demand.
 
 ## Handoff requirements
 
@@ -93,11 +63,11 @@ The handoff referenced `train_insy684.py` and an MLflow-registered model. The mo
 
 ## Traffic simulator
 
-The simulator replays rows from the held-out test split (rows the model never trained on) against `POST /predict`, sending each row's real label as `true_class` and `drift_run` (true with `--drift`), which the API stores in PostgreSQL. It is not started by `docker compose up`; run it on demand while the stack is up:
+The simulator replays rows from the held-out test split (rows the model never trained on) against `POST /predict`, sending each row's original label as `true_class` and `drift_run` (true with `--drift`), which the API stores in PostgreSQL. It is not started by `docker compose up`; run it on demand while the stack is up:
 
 ```sh
 docker compose run --rm --build simulator --n 200 --rate 5          # normal traffic
 docker compose run --rm simulator --n 200 --rate 5 --drift          # drifted traffic
 ```
 
-Arguments after `simulator` replace the defaults, so always pass `--n` and `--rate` explicitly. `--drift` simulates an older, more stressed population with a less healthy lifestyle, changing 11 of the 34 columns: age +15, `family_history` `Yes` (80% of rows), `stress_level` `High`, sleep −2 h, exercise −2 per week, water −0.8 L, BMI +4, `smoking_status` `Current` (60%), `alcohol_consumption` `Regular` (60%), `environmental_exposure` `High`, and `heat_styling_frequency` `Frequent` or `Daily`. Values stay inside the dataset's ranges. Run it locally from hair-health-app/ with `python simulator/simulate.py --n 100 --rate 10` (add `--drift` for drifted traffic).
+Arguments after `simulator` replace the defaults, so always pass `--n` and `--rate` explicitly. `--drift` shifts 11 of the 34 input features toward an older, more stressed, less healthy population; numeric values are clamped to the dataset's observed ranges and categorical values use categories in the dataset. Run it locally from hair-health-app/ with `python simulator/simulate.py --n 100 --rate 10` (add `--drift` for drifted traffic).

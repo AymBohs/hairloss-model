@@ -36,30 +36,10 @@ def test_injected_drift_detected(reference):
     assert result["dataset_drift"] == 1.0
     assert result["share_of_drifted_columns"] >= 0.25
 
-def test_drift_triggers_retraining(reference, monkeypatch):
-    from unittest.mock import Mock
-
+def test_drift_retrain_trigger_has_one_hour_cooldown():
     import monitor
-    import pandas as pd
 
-    window = pd.DataFrame({
-        "ts": pd.date_range("2026-01-01", periods=200, freq="s")
-    })
-
-    connection = Mock()
-    trigger = Mock()
-
-    monkeypatch.setattr(monitor, "connect", lambda: connection)
-    monkeypatch.setattr(monitor, "fetch_window", lambda *args: window)
-    monkeypatch.setattr(monitor, "MIN_ROWS", 200)
-    monkeypatch.setattr(
-        monitor, "compute_metrics",
-        lambda *args: {"dataset_drift": 1.0},
-    )
-    monkeypatch.setattr(monitor, "write_metrics", Mock())
-    monkeypatch.setattr(monitor, "trigger_retraining", trigger)
-
-    monitor.run_once(reference, {})
-
-    trigger.assert_called_once()
-    connection.close.assert_called_once()
+    assert monitor.retrain_trigger_due(1.0, None, 100.0)
+    assert not monitor.retrain_trigger_due(1.0, 100.0, 3699.0)
+    assert monitor.retrain_trigger_due(1.0, 100.0, 3700.0)
+    assert not monitor.retrain_trigger_due(0.0, None, 100.0)

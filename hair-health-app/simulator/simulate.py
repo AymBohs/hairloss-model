@@ -47,28 +47,36 @@ def load_test_rows(path):
     return list(zip(records, labels))
 
 
-def apply_drift(features, rng):
-    """Shift a row so it looks like a different population: older, more stressed, with a
-    less healthy lifestyle. 11 of the 34 columns change, so drift stands out clearly above
-    the sampling noise of a 200-row monitoring window (Evidently drift share ~0.32-0.41
-    drifted vs ~0.06-0.15 normal)."""
+def apply_drift(features):
+    """Shift eleven inputs toward an older, more stressed, less healthy population."""
     drifted = dict(features)
-    if features["age"] is not None:  # skip rows with a missing age instead of crashing
-        drifted["age"] = features["age"] + 15
-    if rng.random() < 0.8:
-        drifted["family_history"] = "Yes"
+    # Keep numeric values inside the observed dataset ranges.
+    ranges = {
+        "age": (15, 74),
+        "sleep_hours": (3, 10),
+        "protein_frequency_per_week": (0, 21),
+        "water_intake_liters": (0.5, 4.5),
+        "exercise_frequency_per_week": (0, 7),
+        "bmi": (15, 36.7),
+    }
+    shifts = {
+        "age": 15,
+        "sleep_hours": -2,
+        "protein_frequency_per_week": -2,
+        "water_intake_liters": -0.5,
+        "exercise_frequency_per_week": -2,
+        "bmi": 2,
+    }
+    for column, delta in shifts.items():
+        value = features.get(column)
+        if value is not None:
+            lower, upper = ranges[column]
+            drifted[column] = min(upper, max(lower, value + delta))
     drifted["stress_level"] = "High"
-    # Less healthy lifestyle; max/min keep each value inside the range seen in the dataset
-    drifted["sleep_hours"] = max(3.0, round(features["sleep_hours"] - 2, 1))
-    drifted["exercise_frequency_per_week"] = max(0, features["exercise_frequency_per_week"] - 2)
-    drifted["water_intake_liters"] = max(0.5, round(features["water_intake_liters"] - 0.8, 1))
-    drifted["bmi"] = min(40.0, round(features["bmi"] + 4, 1))
-    if rng.random() < 0.6:
-        drifted["smoking_status"] = "Current"
-    if rng.random() < 0.6:
-        drifted["alcohol_consumption"] = "Regular"
-    drifted["environmental_exposure"] = "High"
-    drifted["heat_styling_frequency"] = rng.choice(["Frequent", "Daily"])
+    drifted["diet_type"] = "Non_Vegetarian"
+    drifted["smoking_status"] = "Current"
+    drifted["alcohol_consumption"] = "Regular"
+    drifted["family_history"] = "Yes"
     return drifted
 
 
@@ -96,7 +104,7 @@ def main():
         start = time.monotonic()
         features, true_label = rng.choice(rows)
         if args.drift:
-            features = apply_drift(features, rng)
+            features = apply_drift(features)
         # true_class and drift_run are stored with the prediction in Postgres, so monitoring
         # can measure accuracy and tell drifted traffic apart from normal traffic.
         payload = {"features": features, "true_class": true_label, "drift_run": args.drift}
