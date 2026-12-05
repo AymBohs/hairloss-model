@@ -7,3 +7,5 @@ joblib==1.4.2
 mlflow==3.18.0
 psycopg2-binary==2.9.10
 prometheus-fastapi-instrumentator==8.0.1
+opentelemetry-api==1.46.1
+opentelemetry-sdk==1.46.1

@@ -11,8 +11,7 @@ from typing import Any
 
 import pandas as pd
 import psycopg2
-from evidently import Report
-from evidently.presets import DataDriftPreset
+from drift import compute_drift  # drift_monitor/drift.py: Evidently drift, unit tested in tests/test_drift.py
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import train_test_split
 
@@ -27,6 +26,9 @@ DROP = ["hair_health_score", "record_id", "age_of_onset_years"]
 CLASSES = ["No_Hair_Loss", "Mild", "Moderate", "Severe"]
 WINDOW_SIZE = int(os.getenv("WINDOW_SIZE", "200"))
 POLL_SECONDS = int(os.getenv("POLL_SECONDS", "60"))
+# Dataset drift = at least this share of columns drifted. Evidently's own default is 0.5,
+# which the simulator's --drift (11 of 34 columns) can never reach.
+DRIFT_THRESHOLD = float(os.getenv("DRIFT_THRESHOLD", "0.25"))
 RETRAIN_COOLDOWN = timedelta(hours=1)
 
 
@@ -62,38 +64,14 @@ def latest_predictions() -> list[tuple[Any, ...]]:
     return list(reversed(rows))
 
 
-def drift_summary(report_result: dict[str, Any]) -> tuple[float, int, bool]:
-    """Read the aggregate DriftedColumnsCount metric emitted by Evidently 0.7.x."""
-    for metric in report_result.get("metrics", []):
-        name = str(metric.get("metric_name", metric.get("metric_id", "")))
-        if "DriftedColumnsCount" not in name:
-            continue
-        value = metric.get("value", metric.get("result", {}))
-        if not isinstance(value, dict):
-            break
-        share = value.get("share", value.get("share_of_drifted_columns"))
-        count = value.get("count", value.get("number_of_drifted_columns"))
-        if share is None or count is None:
-            break
-        threshold = float(metric.get("config", {}).get("drift_share", 0.5))
-        return float(share), int(count), float(share) >= threshold
-    names = [m.get("metric_name", m.get("metric_id", "unknown")) for m in report_result.get("metrics", [])]
-    raise ValueError(f"Evidently report lacks DriftedColumnsCount (returned metrics: {names})")
-
-
 def compute_metrics(rows: list[tuple[Any, ...]], reference: pd.DataFrame) -> tuple[dict[str, float], Any, Any]:
     current = pd.DataFrame([r[1] if isinstance(r[1], dict) else json.loads(r[1]) for r in rows])
-    # Keep the exact training feature columns/order, even if older rows have extras.
-    current = current.reindex(columns=reference.columns)
-    snapshot = Report([DataDriftPreset()]).run(current, reference)
-    result = snapshot.dict()
-    share, count, dataset_drift = drift_summary(result)
+    # compute_drift keeps the exact training columns/order and applies DRIFT_THRESHOLD.
+    drift = compute_drift(reference, current, DRIFT_THRESHOLD)
 
     labelled = [(row[2], row[3]) for row in rows if row[3] is not None]
     metrics = {
-        "share_of_drifted_columns": float(share),
-        "drifted_columns_count": float(count),
-        "dataset_drift": float(bool(dataset_drift)),
+        **drift,  # share_of_drifted_columns, drifted_columns_count, dataset_drift
         "window_rows": float(len(rows)),
         "labelled_rows": float(len(labelled)),
     }
